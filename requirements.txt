@@ -1,0 +1,11 @@
+pandas
+numpy
+nfl_data_py
+pyarrow
+requests
+scikit-learn
+matplotlib
+xgboost
+lightgbm
+reportlab
+pytest

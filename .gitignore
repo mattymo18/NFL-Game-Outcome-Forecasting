@@ -1,0 +1,42 @@
+# Python environments and caches
+/.venv/
+/venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.benchmarks/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+
+# Generated datasets, trained models, forecasts, and analysis results
+/data/
+/models/
+/predictions/
+/results/
+/tmp_models/
+/tmp_preds/
+*.parquet
+*.pkl
+*.pickle
+*.joblib
+*.onnx
+
+# Local backups and operating system/editor metadata
+/.local_backups/
+.DS_Store
+.idea/
+.vscode/
+
+# Environment files and credentials
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+*.cer
+credentials*.json
+secrets*.json
