@@ -25,6 +25,8 @@ def test_predict_weekly_generates_home_predictions(tmp_path, monkeypatch):
             "home_team": ["NE"],
             "away_team": ["NYJ"],
             "gameday": ["2025-09-10"],
+            "home_score": [None],
+            "away_score": [None],
         }
     )
 
@@ -43,6 +45,7 @@ def test_predict_weekly_generates_home_predictions(tmp_path, monkeypatch):
             "is_home": [1, 0],
             "gameday": ["2025-09-03", "2025-09-03"],
             "elo_pre": [1550.0, 1500.0],
+            "points_for": [30.0, 20.0],
             "points_for_avg_3": [30.0, 20.0],
             "points_against_avg_3": [20.0, 25.0],
             "point_diff_avg_3": [10.0, -5.0],
@@ -69,6 +72,28 @@ def test_predict_weekly_generates_home_predictions(tmp_path, monkeypatch):
     features_path = tmp_path / "team_games_features.parquet"
     features.to_parquet(features_path)
 
+    # Mock the current auxiliary-source schemas so this test never needs the
+    # machine's raw files or a network call.
+    snap_counts = pd.DataFrame(
+        {
+            "season": [2025, 2025],
+            "week": [0, 0],
+            "team": ["NE", "NYJ"],
+            "position": ["QB", "QB"],
+            "offense_pct": [1.0, 0.9],
+            "pfr_player_id": ["TestQB1", "TestQB2"],
+        }
+    )
+    qbr_weekly = pd.DataFrame(
+        {"player_id": [1, 2], "qbr_total": [70.0, 55.0], "qualified": [True, True]}
+    )
+    player_ids = pd.DataFrame({"pfr_id": ["TestQB1", "TestQB2"], "espn_id": [1, 2]})
+    empty_injuries = pd.DataFrame(columns=["week", "position", "team", "report_status"])
+    monkeypatch.setattr(predict_weekly, "load_snap_counts", lambda: snap_counts.copy())
+    monkeypatch.setattr(predict_weekly, "load_qbr_weekly", lambda: qbr_weekly.copy())
+    monkeypatch.setattr(predict_weekly, "load_player_ids", lambda: player_ids.copy())
+    monkeypatch.setattr(predict_weekly.nfl, "import_injuries", lambda years: empty_injuries.copy())
+
     monkeypatch.setattr(predict_weekly, "load_features", lambda: pd.read_parquet(features_path))
     monkeypatch.setattr(predict_weekly, "MODEL_DIR", tmp_path / "models")
     monkeypatch.setattr(predict_weekly, "PROCESSED_DATA_DIR", tmp_path)
@@ -92,3 +117,25 @@ def test_predict_weekly_generates_home_predictions(tmp_path, monkeypatch):
     assert predictions.loc[0, "predicted_win_prob"] == 0.7
     assert predictions.loc[0, "predicted_home_point_diff"] == 4.0
     assert (prediction_dir / "weekly_2025_week_1.csv").exists()
+
+
+
+def test_load_schedule_excludes_completed_games_and_other_weeks(monkeypatch):
+    schedule = pd.DataFrame(
+        {
+            "season": [2025, 2025, 2025],
+            "week": [1, 1, 2],
+            "game_id": [100, 101, 102],
+            "home_team": ["NE", "BUF", "NYJ"],
+            "away_team": ["NYJ", "MIA", "NE"],
+            "gameday": ["2025-09-10", "2025-09-08", "2025-09-17"],
+            "home_score": [None, 24, None],
+            "away_score": [None, 17, None],
+        }
+    )
+    monkeypatch.setattr(predict_weekly.nfl, "import_schedules", lambda years: schedule.copy())
+
+    upcoming = predict_weekly.load_schedule(2025, 1)
+
+    assert upcoming["game_id"].tolist() == [100]
+    assert upcoming["home_score"].isna().all()

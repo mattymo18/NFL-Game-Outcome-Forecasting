@@ -38,6 +38,17 @@ The project entry point, `main.py`, handles ingestion, table construction, featu
 
 ## Quick start
 
+### 1. Clone the repository
+
+This repository is private; only authorized GitHub accounts can clone or view the source. Authenticate with GitHub using your own authorized account before cloning. Do not put a personal access token or password into a clone URL or command.
+
+```bash
+git clone https://github.com/mattymo18/NFL-Game-Outcome-Forecasting.git
+cd NFL-Game-Outcome-Forecasting
+```
+
+### 2. Install dependencies and build the pipeline
+
 **Prerequisites:** Python, GNU Make, internet access for source data, and dependencies in `requirements.txt`. The existing local environment was exercised on Python 3.14.5; other versions and clean-install reproducibility have not yet been verified. Dependencies are not fully pinned. LightGBM/XGBoost may require additional system libraries (such as `libomp` on macOS).
 
 > **Data availability:** the installed `nfl_data_py` schedule loader currently relies on an obsolete URL that returned HTTP 404 on December 24, 2026. The official [NFLverse schedule CSV](https://github.com/nflverse/nfldata/blob/master/data/games.csv) was verified as an alternative for refreshing report odds, but the model source has not been changed to use it. The full pipeline may require a data-ingestion repair before a clean run succeeds.
@@ -46,14 +57,16 @@ The project entry point, `main.py`, handles ingestion, table construction, featu
 make install     # create/update the local virtual environment
 make run         # ingest data, build features, train the baseline
 make validate    # check the processed dataset contract
-make train_all   # train the additional baseline model families
-make benchmark   # rolling time-series validation
-make tests       # run the existing test suite
+make train_all   # train the additional model families needed for the ensemble
+make benchmark   # optional: rolling time-series validation
+make tests       # run the test suite
 ```
+
+The repository contains source code only. The training pipeline must successfully complete before running inference on a clean clone. Run the baseline first, then train the additional model families before generating the six-family weekly report. Do not expect pre-trained models or historical data to be present in a fresh clone.
 
 Most Makefile targets depend on `install`, so they may refresh the local virtual environment. An already configured environment can run the corresponding Python script directly.
 
-**Test snapshot (December 24, 2026):** 20 existing tests passed and one failed. The weekly prediction fixture does not supply the `home_score` field expected by the current completed-game filter. The production model and test logic are unchanged here.
+**Test snapshot (December 24, 2026):** 22 tests passed. Updated the weekly prediction fixtures to match the current input schemas, isolate auxiliary data sources, and cover exclusion of completed games. The production model logic is unchanged.
 
 ## Models and evaluation
 
@@ -71,6 +84,10 @@ The rolling benchmark trains fresh estimators on earlier seasons, using up to fi
 Experiments record configuration, feature selection, a dataset-shape fingerprint (not a full content hash), and fold metadata. Neural network prototypes, ablation, travel-distance analysis, calibration, and online ensemble weighting are exploratory.
 
 ## Weekly forecasting and reporting
+
+### 3. Generate predictions and reports
+
+After the data and required model artifacts have been generated, run:
 
 ```bash
 make predict season=2026 week=16
