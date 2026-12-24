@@ -51,7 +51,7 @@ cd NFL-Game-Outcome-Forecasting
 
 **Prerequisites:** Python, GNU Make, internet access for source data, and dependencies in `requirements.txt`. The existing local environment was exercised on Python 3.14.5; other versions and clean-install reproducibility have not yet been verified. Dependencies are not fully pinned. LightGBM/XGBoost may require additional system libraries (such as `libomp` on macOS).
 
-> **Data availability:** the installed `nfl_data_py` schedule loader currently relies on an obsolete URL that returned HTTP 404 on December 24, 2026. The official [NFLverse schedule CSV](https://github.com/nflverse/nfldata/blob/master/data/games.csv) was verified as an alternative for refreshing report odds, but the model source has not been changed to use it. The full pipeline may require a data-ingestion repair before a clean run succeeds.
+> **Data availability:** schedule ingestion and weekly prediction now use the official [NFLverse schedule CSV](https://github.com/nflverse/nfldata/blob/master/data/games.csv) over HTTPS, replacing the obsolete `nfl_data_py.import_schedules` endpoint. The replacement was verified against the existing 46-column schedule cache. **Full clean rebuild still has a separate upstream blocker:** the legacy weekly player-stat parquet URLs returned HTTP 404 for 2025 and 2026, while NFLverse's newer weekly player-stat asset exists. Its input schema/coverage must be adapted and validated before the full pipeline can reliably rebuild. Other provider URLs checked on December 24, 2026 responded to lightweight availability probes; their full datasets and schemas were not revalidated.
 
 ```bash
 make install     # create/update the local virtual environment
@@ -66,7 +66,7 @@ The repository contains source code only. The training pipeline must successfull
 
 Most Makefile targets depend on `install`, so they may refresh the local virtual environment. An already configured environment can run the corresponding Python script directly.
 
-**Test snapshot (December 24, 2026):** 22 tests passed. Updated the weekly prediction fixtures to match the current input schemas, isolate auxiliary data sources, and cover exclusion of completed games. The production model logic is unchanged.
+**Test snapshot (December 24, 2026):** 29 tests passed, including the schedule source replacement and offline fixture tests. Updated the weekly prediction fixtures to match the current input schemas, isolate auxiliary data sources, and cover exclusion of completed games. The production model logic is unchanged.
 
 ## Models and evaluation
 
@@ -135,7 +135,7 @@ Generated `data/`, `models/`, `predictions/`, `results/`, and temporary model or
 
 - The historical feature pipeline requires a stricter point-in-time audit. Career QBR aggregates use the loaded dataset; early-season imputation has a full-data fallback; and rolling lag construction needs a team-isolated shift review.
 - Weekly inference uses the latest completed profiles rather than date-stamped historical snapshots. Preserve contemporaneous prediction files for honest out-of-sample evaluation.
-- Upstream data can be stale or revised, and market-odds and injury-report coverage vary. The installed schedule provider's broken endpoint must be repaired and dependencies pinned for reproducibility.
+- Upstream data can be stale or revised, and market-odds and injury-report coverage vary. The old schedule endpoint has been replaced; the separate legacy weekly player-stat endpoint needs migration, and dependencies should be pinned for reproducibility.
 - Probability calibration is not equivalent to demonstrated positive betting returns. Performance depends on the availability, timing, and integrity of input data.
 - Further work: fix point-in-time feature construction, add deterministic data snapshots, validate source fallbacks, pin dependencies, and automate tests.
 

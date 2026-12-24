@@ -1,9 +1,4 @@
-"""
-Reliable NFL data ingestion using nfl_data_py.
-
-This is the standard professional-grade dataset source
-used in sports analytics research.
-"""
+"""NFL data ingestion using NFLverse schedules and nfl_data_py."""
 
 import os
 import urllib.error
@@ -12,6 +7,8 @@ from pathlib import Path
 import certifi
 import nfl_data_py as nfl
 import pandas as pd
+
+from src.schedule_source import load_schedules
 
 from src.config import (
     START_SEASON,
@@ -36,15 +33,8 @@ def download_games() -> pd.DataFrame:
         Clean game-level dataset.
     """
 
-    print("Downloading NFL data via nfl_data_py...")
-
-    _ensure_certifi()
-    df = _download_nfl_data(
-        nfl.import_schedules,
-        years=list(range(START_SEASON, END_SEASON + 1)),
-    )
-
-    return df
+    print("Downloading NFL schedules from NFLverse...")
+    return load_schedules(list(range(START_SEASON, END_SEASON + 1)))
 
 
 def _ensure_certifi() -> None:

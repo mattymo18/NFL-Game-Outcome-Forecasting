@@ -15,6 +15,7 @@ import pandas as pd
 import nfl_data_py as nfl
 import warnings
 
+from src.schedule_source import load_schedules
 from src.config import (
     FEATURES_FILENAME,
     MODEL_DIR,
@@ -145,7 +146,7 @@ def load_schedule(season: int, week: int) -> pd.DataFrame:
     week's games are spread across Thursday/Sunday/Monday, so predicting
     mid-week can otherwise include an already-completed early game.
     """
-    schedule = nfl.import_schedules(years=[season])
+    schedule = load_schedules(years=[season])
     schedule["gameday"] = pd.to_datetime(schedule["gameday"])
     week_games = schedule[schedule["week"] == week].copy()
     return week_games[week_games["home_score"].isna()].copy()

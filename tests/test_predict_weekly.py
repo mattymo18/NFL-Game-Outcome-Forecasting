@@ -33,7 +33,7 @@ def test_predict_weekly_generates_home_predictions(tmp_path, monkeypatch):
     def fake_import_schedules(years):
         return schedule.copy()
 
-    monkeypatch.setattr(predict_weekly.nfl, "import_schedules", fake_import_schedules)
+    monkeypatch.setattr(predict_weekly, "load_schedules", fake_import_schedules)
 
     features = pd.DataFrame(
         {
@@ -133,7 +133,7 @@ def test_load_schedule_excludes_completed_games_and_other_weeks(monkeypatch):
             "away_score": [None, 17, None],
         }
     )
-    monkeypatch.setattr(predict_weekly.nfl, "import_schedules", lambda years: schedule.copy())
+    monkeypatch.setattr(predict_weekly, "load_schedules", lambda years: schedule.copy())
 
     upcoming = predict_weekly.load_schedule(2025, 1)
 
