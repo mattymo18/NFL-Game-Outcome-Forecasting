@@ -40,7 +40,7 @@ The project entry point, `main.py`, handles ingestion, table construction, featu
 
 ### 1. Clone the repository
 
-This repository is private; only authorized GitHub accounts can clone or view the source. Authenticate with GitHub using your own authorized account before cloning. Do not put a personal access token or password into a clone URL or command.
+This repository is public: anyone can review and clone the source. Authentication is required only when making changes to a GitHub repository.
 
 ```bash
 git clone https://github.com/mattymo18/NFL-Game-Outcome-Forecasting.git
