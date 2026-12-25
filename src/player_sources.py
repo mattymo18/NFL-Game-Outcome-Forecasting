@@ -116,9 +116,26 @@ def _seasonal(template: str, years: list[int], columns: list[str]) -> pd.DataFra
     return pd.concat(frames, ignore_index=True)
 
 
+def normalize_player_team_codes(frame: pd.DataFrame) -> pd.DataFrame:
+    """Map modern franchise labels to the schedule's historical team codes.
+
+    The modern player-stat asset retroactively labels the Raiders as LV,
+    Rams as LA and Chargers as LAC, even before their relocations. The
+    schedule and existing team-game keys instead use OAK, STL and SD in
+    those seasons. Restrict the conversion to the relevant old seasons.
+    """
+    frame = frame.copy()
+    relocations = [(2020, "LV", "OAK"), (2016, "LA", "STL"), (2017, "LAC", "SD")]
+    for first_season, modern, historical in relocations:
+        for col in ("team", "opponent_team"):
+            mask = (frame["season"] < first_season) & frame[col].eq(modern)
+            frame.loc[mask, col] = historical
+    return frame
+
+
 def load_weekly_player_stats(years: list[int]) -> pd.DataFrame:
     frame = _seasonal(PLAYER_STATS, years, PLAYER_STATS_COLUMNS)
-    return frame.rename(columns={"team": "recent_team"})
+    return normalize_player_team_codes(frame).rename(columns={"team": "recent_team"})
 
 
 def load_pfr_pass(years: list[int]) -> pd.DataFrame:

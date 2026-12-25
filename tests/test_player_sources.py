@@ -120,3 +120,28 @@ def test_manifest_warns_about_lagging_source(tmp_path):
     assert manifest["coverage_warnings"] == [
         "qbr.parquet: season 2025 through week 1; completed schedule through week 2"
     ]
+
+
+@pytest.mark.parametrize("first_year,modern,historical", [(2020, "LV", "OAK"), (2016, "LA", "STL"), (2017, "LAC", "SD")])
+def test_player_team_alias_respects_relocation_season(first_year, modern, historical):
+    frame = pd.DataFrame({
+        "season": [first_year - 1, first_year, first_year - 1],
+        "team": [modern, modern, "NE"],
+        "opponent_team": ["NE", "NE", modern],
+    })
+    converted = sources.normalize_player_team_codes(frame)
+    assert converted["team"].tolist() == [historical, modern, "NE"]
+    assert converted["opponent_team"].tolist() == ["NE", "NE", historical]
+    assert frame["team"].tolist() == [modern, modern, "NE"]
+
+
+def test_missing_historical_team_join_fails(monkeypatch):
+    monkeypatch.setattr(download_data, "END_SEASON", 2026)
+    games = pd.DataFrame({"season": [2019, 2026], "week": [1, 1],
+                          "home_team": ["OAK", "LV"], "away_team": ["NE", "NE"],
+                          "home_score": [21, 21], "away_score": [14, 14]})
+    stats = pd.DataFrame({"season": [2019, 2019], "week": [1, 1], "recent_team": ["LV", "NE"]})
+    with pytest.raises(ValueError, match="missing 1 historical team-game"):
+        download_data.validate_historical_player_joins(games, stats)
+    stats.loc[0, "recent_team"] = "OAK"
+    download_data.validate_historical_player_joins(games, stats)

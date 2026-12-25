@@ -205,3 +205,16 @@ def test_qb_replacement_scores_are_strictly_prior_week():
     assert pd.isna(expected.iloc[0]["qb_replacement_score"])
     assert expected.iloc[1]["qb_replacement_score"] == 15.0
     pd.testing.assert_series_equal(expected["qb_replacement_score"], updated["qb_replacement_score"])
+
+
+def test_qbr_postseason_rows_do_not_join_to_regular_season():
+    from src.player_sources import normalize_qbr_weeks
+    qbr = pd.DataFrame({
+        "season": [2025, 2025], "nflverse_game_id": ["2025_01_NE_NYJ", "2025_19_NE_NYJ"],
+        "week_num": [1, 1], "team_abb": ["NE", "NE"], "player_id": [1, 1],
+        "qbr_total": [50.0, 99.0], "pts_added": [1.0, 2.0], "epa_total": [1.0, 2.0],
+        "sack": [0.0, 0.0], "exp_sack": [0.0, 0.0], "qualified": [True, True],
+    })
+    teams = pd.DataFrame({"season": [2025, 2025], "week": [1, 19], "team": ["NE", "NE"]})
+    result = add_qb_features(teams, normalize_qbr_weeks(qbr))
+    assert result["qb_qbr_total"].tolist() == [50.0, 99.0]

@@ -84,6 +84,27 @@ def download_player_ids() -> pd.DataFrame:
     return player_sources.load_player_ids()
 
 
+def validate_historical_player_joins(games: pd.DataFrame, stats: pd.DataFrame) -> None:
+    """Catch changed team aliases or missing completed historical team-games."""
+    played = games.loc[
+        (games["season"] < END_SEASON)
+        & games[["home_score", "away_score"]].notna().all(axis=1)
+    ]
+    keys = ["season", "week", "team"]
+    teams = pd.concat([
+        played[["season", "week", "home_team"]].rename(columns={"home_team": "team"}),
+        played[["season", "week", "away_team"]].rename(columns={"away_team": "team"}),
+    ], ignore_index=True)
+    player_keys = stats[["season", "week", "recent_team"]].rename(columns={"recent_team": "team"})
+    joined = teams.merge(player_keys.drop_duplicates(), on=keys, how="left", indicator=True)
+    missing = joined.loc[joined["_merge"] == "left_only", keys]
+    if not missing.empty:
+        raise ValueError(
+            f"Weekly player stats missing {len(missing)} historical team-game joins; "
+            f"examples: {missing.head(5).to_dict('records')}"
+        )
+
+
 def _collect_snapshots() -> dict[str, pd.DataFrame]:
     games = download_games()
     validate_games(games)
@@ -99,6 +120,7 @@ def _collect_snapshots() -> dict[str, pd.DataFrame]:
     for filename, fetch in downloads:
         print(f"Downloading {filename}...")
         snapshots[filename] = fetch()
+    validate_historical_player_joins(games, snapshots[WEEKLY_PLAYER_STATS_FILENAME])
     return snapshots
 
 
