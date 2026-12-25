@@ -195,6 +195,12 @@ def save_metrics(metrics: dict) -> Path:
 
 def run() -> None:
     features = load_features()
+    # Local import avoids a module-level cycle (contract uses FEATURE_COLUMNS).
+    from src.data_contract import validate_dataset
+    report = validate_dataset(features)
+    report.raise_if_invalid()
+    for warning in report.warnings:
+        print(f"Dataset warning: {warning}")
     X_train, X_val, y_train_win, y_val_win, y_train_spread, y_val_spread, validation_season = prepare_training_data(features)
 
     print(f"Training on seasons < {validation_season}, validating on season {validation_season}.")

@@ -37,4 +37,7 @@ PLAYER_IDS_FILENAME = "player_ids_crosswalk.parquet"
 
 # Historical seasons to download
 START_SEASON = 2010
-END_SEASON = date.today().year
+# January–August are the end/offseason of the previous NFL season.
+# Do not request incomplete future-year player-stat releases by default.
+today = date.today()
+END_SEASON = today.year if today.month >= 9 else today.year - 1

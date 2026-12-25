@@ -1,11 +1,13 @@
-pandas
-numpy
-nfl_data_py
-pyarrow
-requests
-scikit-learn
-matplotlib
-xgboost
-lightgbm
-reportlab
-pytest
+# Tested with Python 3.12. Direct dependency pins for reproducible installs.
+numpy==1.26.4
+pandas==2.2.3
+scikit-learn==1.6.1
+scipy==1.15.3
+pyarrow==19.0.1
+certifi==2025.11.12
+requests==2.32.5
+matplotlib==3.10.3
+xgboost==3.0.5
+lightgbm==4.6.0
+reportlab==4.4.9
+pytest==8.4.2

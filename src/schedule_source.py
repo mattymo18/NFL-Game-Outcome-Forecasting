@@ -30,7 +30,8 @@ def load_schedules(years: list[int] | range) -> pd.DataFrame:
         raise ValueError("Data not available before 1999.")
 
     request = Request(SCHEDULE_URL, headers={"User-Agent": "nfl-outcome-forecasting"})
-    context = ssl.create_default_context(cafile=certifi.where())
+    context = ssl.create_default_context()
+    context.load_verify_locations(cafile=certifi.where())
     with urlopen(request, timeout=30, context=context) as response:
         schedules = pd.read_csv(response, low_memory=False)
 
@@ -38,4 +39,8 @@ def load_schedules(years: list[int] | range) -> pd.DataFrame:
     if missing:
         raise ValueError(f"Schedule source missing required columns: {sorted(missing)}")
 
-    return schedules.loc[schedules["season"].isin(years)].copy()
+    result = schedules.loc[schedules["season"].isin(years)].copy()
+    missing_years = set(years) - set(result["season"].unique())
+    if missing_years:
+        raise ValueError(f"Schedule source missing requested seasons: {sorted(missing_years)}")
+    return result

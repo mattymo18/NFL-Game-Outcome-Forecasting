@@ -67,13 +67,13 @@ def test_non_binary_win_flagged():
     assert any("win contains non-binary" in e for e in report.errors)
 
 
-def test_uneven_game_rows_warns_not_fails():
+def test_uneven_game_rows_fails():
     df = _make_valid_frame()
     # Drop one side of a game so that game_id has only 1 row instead of 2.
     df = df.drop(df.index[1]).reset_index(drop=True)
     report = validate_dataset(df)
-    assert report.is_valid
-    assert any("do not have exactly 2 team rows" in w for w in report.warnings)
+    assert not report.is_valid
+    assert any("do not have exactly 2 team rows" in e for e in report.errors)
 
 
 def test_empty_dataset_flagged():
@@ -81,3 +81,28 @@ def test_empty_dataset_flagged():
     report = validate_dataset(df)
     assert not report.is_valid
     assert any("empty" in e for e in report.errors)
+
+
+def test_invalid_incomplete_game_target_fails():
+    df = _make_valid_frame()
+    df.loc[0, "point_diff"] = float("nan")
+    report = validate_dataset(df)
+    assert not report.is_valid
+    assert any("both be present" in e for e in report.errors)
+
+
+def test_paired_targets_must_be_symmetric():
+    df = _make_valid_frame()
+    df.loc[0, "point_diff"] = 10.0
+    report = validate_dataset(df)
+    assert not report.is_valid
+    assert any("Paired game targets" in e for e in report.errors)
+
+
+@pytest.mark.parametrize("field,value", [("opponent", "wrong"), ("week", 2), ("gameday", pd.Timestamp("2024-09-09"))])
+def test_paired_identifiers_must_agree(field, value):
+    df = _make_valid_frame()
+    df.loc[0, field] = value
+    report = validate_dataset(df)
+    assert not report.is_valid
+    assert any("inconsistent opponent" in e for e in report.errors)

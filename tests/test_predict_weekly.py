@@ -85,14 +85,14 @@ def test_predict_weekly_generates_home_predictions(tmp_path, monkeypatch):
         }
     )
     qbr_weekly = pd.DataFrame(
-        {"player_id": [1, 2], "qbr_total": [70.0, 55.0], "qualified": [True, True]}
+        {"season": [2024, 2024], "week_num": [1, 1], "player_id": [1, 2], "qbr_total": [70.0, 55.0], "qualified": [True, True]}
     )
     player_ids = pd.DataFrame({"pfr_id": ["TestQB1", "TestQB2"], "espn_id": [1, 2]})
     empty_injuries = pd.DataFrame(columns=["week", "position", "team", "report_status"])
     monkeypatch.setattr(predict_weekly, "load_snap_counts", lambda: snap_counts.copy())
     monkeypatch.setattr(predict_weekly, "load_qbr_weekly", lambda: qbr_weekly.copy())
     monkeypatch.setattr(predict_weekly, "load_player_ids", lambda: player_ids.copy())
-    monkeypatch.setattr(predict_weekly.nfl, "import_injuries", lambda years: empty_injuries.copy())
+    monkeypatch.setattr(predict_weekly, "load_injuries", lambda years: empty_injuries.copy())
 
     monkeypatch.setattr(predict_weekly, "load_features", lambda: pd.read_parquet(features_path))
     monkeypatch.setattr(predict_weekly, "MODEL_DIR", tmp_path / "models")

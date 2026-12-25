@@ -73,7 +73,7 @@ def validate_dataset(df: pd.DataFrame) -> ValidationReport:
     if df["week"].max() > MAX_WEEK or df["week"].min() < 1:
         report.errors.append(f"week values outside 1-{MAX_WEEK} found.")
 
-    for col in ["game_id", "team", "opponent"]:
+    for col in ["season", "week", "gameday", "game_id", "team", "opponent"]:
         if df[col].isna().any():
             report.errors.append(f"Null values found in identifier column '{col}'.")
 
@@ -85,6 +85,13 @@ def validate_dataset(df: pd.DataFrame) -> ValidationReport:
     if not win_non_null.isin([0, 1]).all():
         report.errors.append("win contains non-binary values for completed games.")
 
+    incomplete_targets = df[REQUIRED_TARGET_COLUMNS].isna().sum(axis=1).eq(1)
+    if incomplete_targets.any():
+        report.errors.append("win and point_diff must both be present or both missing.")
+    completed = df[REQUIRED_TARGET_COLUMNS].notna().all(axis=1)
+    if (df.loc[completed, "win"] != (df.loc[completed, "point_diff"] > 0).astype(int)).any():
+        report.errors.append("Completed-game win labels disagree with point_diff.")
+
     dup_mask = df.duplicated(subset=["game_id", "team"], keep=False)
     if dup_mask.any():
         report.errors.append(f"Duplicate (game_id, team) rows found: {int(dup_mask.sum())} rows.")
@@ -92,10 +99,35 @@ def validate_dataset(df: pd.DataFrame) -> ValidationReport:
     game_counts = df.groupby("game_id").size()
     bad_games = game_counts[game_counts != 2]
     if not bad_games.empty:
-        report.warnings.append(
+        report.errors.append(
             f"{len(bad_games)} game_id(s) do not have exactly 2 team rows "
             f"(observed row counts: {sorted(bad_games.unique().tolist())})."
         )
+
+    pair_summary = df.groupby("game_id").agg(
+        home_rows=("is_home", "sum"), target_count=("win", "count"),
+        diff_sum=("point_diff", "sum"), distinct_teams=("team", "nunique")
+    )
+    if (pair_summary["home_rows"] != 1).any() or (pair_summary["distinct_teams"] != 2).any():
+        report.errors.append("Game rows must contain one home and one away team.")
+    if (pair_summary["target_count"] == 1).any() or (
+        pair_summary.loc[pair_summary["target_count"] == 2, "diff_sum"].abs() > 1e-8
+    ).any():
+        report.errors.append("Paired game targets disagree between opponents.")
+
+    home = df.loc[df["is_home"] == 1].set_index("game_id")
+    away = df.loc[df["is_home"] == 0].set_index("game_id")
+    if home.index.is_unique and away.index.is_unique:
+        pairs = home.join(away, lsuffix="_home", rsuffix="_away", how="inner")
+        inconsistent = (
+            pairs["team_home"].ne(pairs["opponent_away"])
+            | pairs["team_away"].ne(pairs["opponent_home"])
+            | pairs["season_home"].ne(pairs["season_away"])
+            | pairs["week_home"].ne(pairs["week_away"])
+            | pairs["gameday_home"].ne(pairs["gameday_away"])
+        )
+        if inconsistent.any():
+            report.errors.append("Game rows have inconsistent opponent, season, week or date identifiers.")
 
     non_numeric = [c for c in FEATURE_COLUMNS if not pd.api.types.is_numeric_dtype(df[c])]
     if non_numeric:

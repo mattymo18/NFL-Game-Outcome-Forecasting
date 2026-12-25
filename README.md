@@ -49,9 +49,11 @@ cd NFL-Game-Outcome-Forecasting
 
 ### 2. Install dependencies and build the pipeline
 
-**Prerequisites:** Python, GNU Make, internet access for source data, and dependencies in `requirements.txt`. The existing local environment was exercised on Python 3.14.5; other versions and clean-install reproducibility have not yet been verified. Dependencies are not fully pinned. LightGBM/XGBoost may require additional system libraries (such as `libomp` on macOS).
+**Prerequisites:** Python 3.12 (the tested CI runtime), GNU Make, internet access for source data, and the direct dependency versions pinned in `requirements.txt`. Transitive dependencies are resolved by pip; this is not a fully locked cross-platform environment. LightGBM/XGBoost may require additional system libraries (such as `libomp` on macOS). When changing Python versions, create a fresh virtual environment rather than reusing an older one.
 
-> **Data availability:** schedule ingestion and weekly prediction now use the official [NFLverse schedule CSV](https://github.com/nflverse/nfldata/blob/master/data/games.csv) over HTTPS, replacing the obsolete `nfl_data_py.import_schedules` endpoint. The replacement was verified against the existing 46-column schedule cache. **Full clean rebuild still has a separate upstream blocker:** the legacy weekly player-stat parquet URLs returned HTTP 404 for 2025 and 2026, while NFLverse's newer weekly player-stat asset exists. Its input schema/coverage must be adapted and validated before the full pipeline can reliably rebuild. Other provider URLs checked on December 24, 2026 responded to lightweight availability probes; their full datasets and schemas were not revalidated.
+**Data sources:** official [NFLverse schedule CSV](https://github.com/nflverse/nfldata/blob/master/data/games.csv) and [NFLverse public data release Parquets](https://github.com/nflverse/nflverse-data/releases) for weekly player stats, advanced PFR passing, snap counts, injuries, ESPN QBR, and the player crosswalk. The maintained weekly player assets use `team`; ingestion adapts it to the existing `recent_team` field. The QBR adapter uses canonical NFLverse game weeks rather than ESPN's resetting postseason week number. The source schemas and requested season coverage are validated. PFR starts in 2018 and snap data in 2013 (the official 2012 snap asset was empty). The default final season follows the NFL season calendar, not January 1.
+
+All source downloads and Parquet serialization must succeed before replacing the existing raw snapshots. `data/raw/source_manifest.json` records the refresh UTC time, season/row/week coverage and hashes of the generated local Parquet files. It stays out of Git along with the files it describes. The official assets are mutable; retain dated manifests and snapshots privately if exact historical reproducibility matters. A failure stops the refresh instead of silently dropping a season, and a multi-file promotion is not power-loss atomic. The manifest warns if a source’s last reported week precedes the latest week with completed games. It does not certify every game or player row, and current-week publication delays are expected. Check source status before interpreting current predictions.
 
 ```bash
 make install     # create/update the local virtual environment
@@ -66,7 +68,20 @@ The repository contains source code only. The training pipeline must successfull
 
 Most Makefile targets depend on `install`, so they may refresh the local virtual environment. An already configured environment can run the corresponding Python script directly.
 
-**Test snapshot (December 24, 2026):** 29 tests passed, including the schedule source replacement and offline fixture tests. Updated the weekly prediction fixtures to match the current input schemas, isolate auxiliary data sources, and cover exclusion of completed games. The production model logic is unchanged.
+### Automated quality gates
+
+`.github/workflows/quality-gates.yml` runs on PRs, branch pushes and manual dispatch. The stable `nfl-quality-gates` check installs the pinned direct dependencies in Python 3.12, checks their consistency, compiles the source, and runs the offline unit/integration suite. The tests use synthetic inputs and temporary directories, forbid network calls, and run the real `main.py` pipeline entry point through feature validation and small test-model fits. No external datasets or trained model files are required in CI. The GitHub workflow is not a data freshness monitor; live provider health still needs the separate actual refresh.
+
+After verifying a successful run, repository administrators can require `nfl-quality-gates` in a branch protection rule/ruleset for `main` and require recent successful checks before merge. The workflow file alone does not enforce branch protection.
+
+To run the same checks locally from a fresh Python 3.12 environment:
+
+```bash
+python -m pip install -r requirements.txt
+python -m pip check
+python -m compileall -q main.py src scripts tests
+python -m pytest -q tests
+```
 
 ## Models and evaluation
 
@@ -133,11 +148,11 @@ Generated `data/`, `models/`, `predictions/`, `results/`, and temporary model or
 
 ## Limitations and next steps
 
-- The historical feature pipeline requires a stricter point-in-time audit. Career QBR aggregates use the loaded dataset; early-season imputation has a full-data fallback; and rolling lag construction needs a team-isolated shift review.
-- Weekly inference uses the latest completed profiles rather than date-stamped historical snapshots. Preserve contemporaneous prediction files for honest out-of-sample evaluation.
-- Upstream data can be stale or revised, and market-odds and injury-report coverage vary. The old schedule endpoint has been replaced; the separate legacy weekly player-stat endpoint needs migration, and dependencies should be pinned for reproducibility.
+- The quality-gate update corrects cross-team rolling leakage, missing scores mislabeled as losses, QBR postseason week alignment, QBR replacement calculations restricted to prior weeks, and the global cold-start imputation fallback. Use a fresh checkout (or archive the previous generated directories privately first) and retrain every model family before comparing metrics or making new forecasts. Existing pickles do not encode the changed feature semantics and must not be mixed with the new feature pipeline; this is not a proven accuracy improvement. QBR source row composition and player-stat coverage differ from the retired provider. Cold-start feature rows with no historical baseline remain missing and are excluded from training. Same-week injury reports and historical revisions still need a true point-in-time snapshot audit.
+- Weekly inference now restricts historical profiles to weeks preceding the target week, but still copies pregame rolling/Elo features from the most recently completed row rather than rebuilding a feature profile using that game’s result. Injury reports and source revisions are not frozen as of the original kickoff. A shared point-in-time training/inference feature builder and a retrained, chronology-safe holdout evaluation are the next model research priorities.
+- Upstream data can be stale or revised, and market-odds and injury-report coverage vary. Season/schema checks and the source manifest detect missing files and whole seasons, not every player or partially absent week.
 - Probability calibration is not equivalent to demonstrated positive betting returns. Performance depends on the availability, timing, and integrity of input data.
-- Further work: fix point-in-time feature construction, add deterministic data snapshots, validate source fallbacks, pin dependencies, and automate tests.
+- Further work: shared as-of feature construction, timestamped injury/odds snapshots, full dependency lock, validation of week-level source completeness, model calibration and honest forward-fold baseline comparisons.
 
 ---
 

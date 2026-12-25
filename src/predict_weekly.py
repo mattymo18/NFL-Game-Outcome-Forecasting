@@ -7,12 +7,10 @@ then applies the trained pipeline to a target week of schedule data.
 
 from __future__ import annotations
 
-import os
 import pickle
 
-import certifi
 import pandas as pd
-import nfl_data_py as nfl
+from src.player_sources import load_injuries
 import warnings
 
 from src.schedule_source import load_schedules
@@ -161,10 +159,10 @@ def load_live_qb_injury_status(season: int, week: int) -> pd.DataFrame:
     the CURRENT week, not the last game played. Returns an empty frame
     (no override) if the report hasn't been filed yet for that week.
     """
-    os.environ["SSL_CERT_FILE"] = certifi.where()
     try:
-        injuries = nfl.import_injuries([season])
-    except Exception:
+        injuries = load_injuries([season])
+    except (ValueError, RuntimeError) as exc:
+        warnings.warn(f"Live injury data unavailable for season {season}; no override applied: {exc}", RuntimeWarning)
         return pd.DataFrame(columns=["qb_injury_severity", "qb_out_count"])
 
     inj = injuries[
@@ -353,16 +351,27 @@ def predict_weekly(season: int, week: int) -> pd.DataFrame:
     features = impute_prev_season_baselines(features)
     schedule = load_schedule(season, week)
 
-    profiles = latest_team_profiles(features)
+    # Do not use completed games from the target or later weeks when a
+    # historical week is requested. This is not a full as-of snapshot replay.
+    history = features.loc[
+        (features["season"] < season)
+        | ((features["season"] == season) & (features["week"] < week))
+    ]
+    profiles = latest_team_profiles(history)
 
     # QB availability inputs: the most recent ACTUAL starter (from snap
     # counts), a fresh injury-report pull for the target week, and the
     # replacement-level QBR baseline used to score/degrade that starter.
     snap_counts = load_snap_counts()
-    starter_profiles = latest_qb_starters(features, snap_counts)
+    starter_profiles = latest_qb_starters(history, snap_counts)
     live_injuries = load_live_qb_injury_status(season, week)
+    qbr = load_qbr_weekly()
+    qbr_history = qbr.loc[
+        (qbr["season"] < season)
+        | ((qbr["season"] == season) & (qbr["week_num"] < week))
+    ]
     replacement_lookup, replacement_level, below_replacement_default = qb_replacement_baseline(
-        load_qbr_weekly(), load_player_ids()
+        qbr_history, load_player_ids()
     )
 
     match_rows = build_match_rows(

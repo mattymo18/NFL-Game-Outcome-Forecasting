@@ -1,233 +1,172 @@
-"""NFL data ingestion using NFLverse schedules and nfl_data_py."""
+"""Refresh official NFLverse snapshots with fail-fast validation.
 
-import os
-import urllib.error
+Downloads and schema/season validation finish before any local snapshot is
+replaced. Files and manifest are written to a staging directory first. A failed
+network request does not leave a mixture of fresh and stale input files.
+"""
+from __future__ import annotations
+
+from datetime import datetime, timezone
+import json
+import hashlib
 from pathlib import Path
+import tempfile
+from typing import Callable
 
-import certifi
-import nfl_data_py as nfl
 import pandas as pd
 
+from src import player_sources
 from src.schedule_source import load_schedules
-
 from src.config import (
-    START_SEASON,
-    END_SEASON,
-    RAW_DATA_DIR,
-    QBR_WEEKLY_FILENAME,
-    WEEKLY_PLAYER_STATS_FILENAME,
-    PFR_PASS_FILENAME,
-    SNAP_COUNTS_FILENAME,
-    INJURIES_FILENAME,
-    PLAYER_IDS_FILENAME,
+    START_SEASON, END_SEASON, RAW_DATA_DIR, QBR_WEEKLY_FILENAME,
+    WEEKLY_PLAYER_STATS_FILENAME, PFR_PASS_FILENAME, SNAP_COUNTS_FILENAME,
+    INJURIES_FILENAME, PLAYER_IDS_FILENAME,
 )
 
 
+def _years(start: int = START_SEASON) -> list[int]:
+    return list(range(start, END_SEASON + 1))
+
+
 def download_games() -> pd.DataFrame:
-    """
-    Pull weekly NFL game data.
-
-    Returns
-    -------
-    pd.DataFrame
-        Clean game-level dataset.
-    """
-
     print("Downloading NFL schedules from NFLverse...")
-    return load_schedules(list(range(START_SEASON, END_SEASON + 1)))
-
-
-def _ensure_certifi() -> None:
-    """Ensure SSL certificate trust for remote nfl_data_py downloads."""
-    os.environ["SSL_CERT_FILE"] = certifi.where()
-
-
-def _download_nfl_data(download_func, years, *args, **kwargs):
-    """Call nfl_data_py download functions and skip unavailable future seasons."""
-    while years:
-        try:
-            return download_func(*args, years=years, **kwargs)
-        except urllib.error.HTTPError as exc:
-            if exc.code == 404 and len(years) > 1:
-                missing_season = years[-1]
-                print(
-                    f"Warning: data unavailable for season {missing_season}; skipping and retrying."
-                )
-                years = years[:-1]
-                continue
-            raise
+    return load_schedules(_years(START_SEASON))
 
 
 def validate_games(df: pd.DataFrame) -> None:
-    """
-    Basic schema validation.
-    """
-
-    required = [
-        "game_id",
-        "season",
-        "week",
-        "home_team",
-        "away_team",
-        "home_score",
-        "away_score"
-    ]
-
-    missing = set(required) - set(df.columns)
-
+    required = {
+        "game_id", "season", "week", "gameday", "home_team", "away_team",
+        "home_score", "away_score",
+    }
+    missing = required - set(df.columns)
     if missing:
-        raise ValueError(f"Missing columns: {missing}")
-
-    print("Validation passed.")
-
-
-def save_raw_games(df: pd.DataFrame) -> None:
-    """
-    Save raw snapshot locally.
-    """
-
-    path = RAW_DATA_DIR / "games_raw.parquet"
-
-    df.to_parquet(path, index=False)
-
-    print(f"Saved raw data → {path}")
+        raise ValueError(f"Schedule missing required columns: {sorted(missing)}")
+    player_sources.validate_seasons(df, _years(START_SEASON), "schedule")
+    player_sources.validate_weeks(df, "schedule")
+    identifiers = ["game_id", "home_team", "away_team", "gameday"]
+    if df[identifiers].isna().any().any() or df["game_id"].duplicated().any():
+        raise ValueError("Schedule has missing identifiers or duplicate game IDs")
+    if df["home_team"].eq(df["away_team"]).any():
+        raise ValueError("Schedule contains a team playing itself")
+    if pd.to_datetime(df["gameday"], errors="coerce").isna().any():
+        raise ValueError("Schedule contains invalid game dates")
+    scores = df[["home_score", "away_score"]]
+    if any(not pd.api.types.is_numeric_dtype(scores[c]) for c in scores):
+        raise ValueError("Schedule score columns must be numeric")
+    if scores.isna().sum(axis=1).eq(1).any() or scores.lt(0).any().any():
+        raise ValueError("Schedule contains partial or negative scores")
+    print("Schedule validation passed.")
 
 
 def download_qbr_weekly() -> pd.DataFrame:
-    """Download weekly NFL QBR data for each season."""
-    _ensure_certifi()
-    df = _download_nfl_data(
-        nfl.import_qbr,
-        years=list(range(START_SEASON, END_SEASON + 1)),
-        level="nfl",
-        frequency="weekly",
-    )
-    return df
-
-
-def save_qbr_weekly(df: pd.DataFrame) -> None:
-    path = RAW_DATA_DIR / QBR_WEEKLY_FILENAME
-    df.to_parquet(path, index=False)
-    print(f"Saved QBR weekly data → {path}")
+    return player_sources.load_qbr_weekly(_years(START_SEASON))
 
 
 def download_weekly_player_stats() -> pd.DataFrame:
-    """Download weekly player stats with a narrow column set for speed."""
-    _ensure_certifi()
-    cols = [
-        "player_id",
-        "player_name",
-        "player_display_name",
-        "position",
-        "position_group",
-        "recent_team",
-        "season",
-        "week",
-        "season_type",
-        "opponent_team",
-        "special_teams_tds",
-        "fantasy_points",
-        "fantasy_points_ppr",
-    ]
-    df = _download_nfl_data(
-        nfl.import_weekly_data,
-        years=list(range(START_SEASON, END_SEASON + 1)),
-        columns=cols,
-    )
-    return df
-
-
-def save_weekly_player_stats(df: pd.DataFrame) -> None:
-    path = RAW_DATA_DIR / WEEKLY_PLAYER_STATS_FILENAME
-    df.to_parquet(path, index=False)
-    print(f"Saved weekly player stats → {path}")
+    return player_sources.load_weekly_player_stats(_years(START_SEASON))
 
 
 def download_pfr_pass() -> pd.DataFrame:
-    """Download weekly PFR passing stats used for defense pressure metrics."""
-    _ensure_certifi()
-    pfr_start = max(START_SEASON, 2018)
-    df = _download_nfl_data(
-        nfl.import_weekly_pfr,
-        list(range(pfr_start, END_SEASON + 1)),
-        "pass",
-    )
-    return df
-
-
-def save_pfr_pass(df: pd.DataFrame) -> None:
-    path = RAW_DATA_DIR / PFR_PASS_FILENAME
-    df.to_parquet(path, index=False)
-    print(f"Saved PFR pass data → {path}")
+    return player_sources.load_pfr_pass(_years(max(START_SEASON, 2018)))
 
 
 def download_snap_counts() -> pd.DataFrame:
-    """Download weekly snap-count data for special teams features."""
-    _ensure_certifi()
-    snap_start = max(START_SEASON, 2012)
-    df = _download_nfl_data(
-        nfl.import_snap_counts,
-        list(range(snap_start, END_SEASON + 1)),
-    )
-    return df
-
-
-def save_snap_counts(df: pd.DataFrame) -> None:
-    path = RAW_DATA_DIR / SNAP_COUNTS_FILENAME
-    df.to_parquet(path, index=False)
-    print(f"Saved snap counts → {path}")
+    # The official 2012 asset is empty. 2013 is the first nonempty season.
+    # Explicit lower bound avoids silently dropping any requested season.
+    return player_sources.load_snap_counts(_years(max(START_SEASON, 2013)))
 
 
 def download_injuries() -> pd.DataFrame:
-    """Download weekly injury report data used for QB availability features."""
-    _ensure_certifi()
-    df = _download_nfl_data(
-        nfl.import_injuries,
-        list(range(START_SEASON, END_SEASON + 1)),
-    )
-    return df
-
-
-def save_injuries(df: pd.DataFrame) -> None:
-    path = RAW_DATA_DIR / INJURIES_FILENAME
-    df.to_parquet(path, index=False)
-    print(f"Saved injuries data → {path}")
+    return player_sources.load_injuries(_years(START_SEASON))
 
 
 def download_player_ids() -> pd.DataFrame:
-    """Download the cross-source player ID crosswalk (PFR/ESPN/GSIS ids)."""
-    _ensure_certifi()
-    return nfl.import_ids()
+    return player_sources.load_player_ids()
 
 
-def save_player_ids(df: pd.DataFrame) -> None:
-    path = RAW_DATA_DIR / PLAYER_IDS_FILENAME
-    df.to_parquet(path, index=False)
-    print(f"Saved player ID crosswalk → {path}")
+def _collect_snapshots() -> dict[str, pd.DataFrame]:
+    games = download_games()
+    validate_games(games)
+    snapshots = {"games_raw.parquet": games}
+    downloads: list[tuple[str, Callable[[], pd.DataFrame]]] = [
+        (QBR_WEEKLY_FILENAME, download_qbr_weekly),
+        (WEEKLY_PLAYER_STATS_FILENAME, download_weekly_player_stats),
+        (PFR_PASS_FILENAME, download_pfr_pass),
+        (SNAP_COUNTS_FILENAME, download_snap_counts),
+        (INJURIES_FILENAME, download_injuries),
+        (PLAYER_IDS_FILENAME, download_player_ids),
+    ]
+    for filename, fetch in downloads:
+        print(f"Downloading {filename}...")
+        snapshots[filename] = fetch()
+    return snapshots
 
 
-def run():
-    df = download_games()
+def _write_snapshots(snapshots: dict[str, pd.DataFrame], directory: Path) -> None:
+    manifest = {
+        "downloaded_at_utc": datetime.now(timezone.utc).isoformat(),
+        "requested_seasons": _years(START_SEASON),
+        "known_source_limits": {"pfr_pass_start": 2018, "snap_counts_start": 2013},
+        "files": {},
+    }
+    for filename, df in snapshots.items():
+        info = {"rows": len(df)}
+        if "season" in df:
+            info["rows_by_season"] = {str(int(year)): int(n) for year, n in df.groupby("season").size().items()}
+            week = "week_num" if "week_num" in df else "week"
+            if week in df:
+                info["last_week_by_season"] = {str(int(year)): int(n) for year, n in df.groupby("season")[week].max().items()}
+        manifest["files"][filename] = info
 
-    validate_games(df)
-    save_raw_games(df)
+    games = snapshots.get("games_raw.parquet")
+    warnings = []
+    if games is not None:
+        completed = games.loc[games[["home_score", "away_score"]].notna().all(axis=1)]
+        latest = completed.groupby("season")["week"].max()
+        for filename, info in manifest["files"].items():
+            if filename == "games_raw.parquet":
+                continue
+            for season, source_week in info.get("last_week_by_season", {}).items():
+                finished_week = latest.get(int(season))
+                if finished_week is not None and source_week < finished_week:
+                    warnings.append(f"{filename}: season {season} through week {source_week}; completed schedule through week {int(finished_week)}")
+    manifest["coverage_warnings"] = warnings
+    for warning in warnings:
+        print(f"Source coverage warning: {warning}")
 
-    qbr_df = download_qbr_weekly()
-    save_qbr_weekly(qbr_df)
+    directory.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".nfl-refresh-", dir=directory) as tmp:
+        stage = Path(tmp)
+        for filename, df in snapshots.items():
+            df.to_parquet(stage / filename, index=False)
+            with (stage / filename).open("rb") as handle:
+                manifest["files"][filename]["sha256"] = hashlib.file_digest(handle, "sha256").hexdigest()
+        manifest_name = "source_manifest.json"
+        (stage / manifest_name).write_text(json.dumps(manifest, indent=2) + "\n")
+        # If a write fails during final promotion, restore existing files.
+        # A process kill during the short multi-file rename cannot be atomic.
+        names = [*snapshots, manifest_name]
+        backup = stage / "previous"
+        backup.mkdir()
+        promoted: list[str] = []
+        saved: list[str] = []
+        try:
+            for filename in names:
+                target = directory / filename
+                if target.exists():
+                    target.replace(backup / filename)
+                    saved.append(filename)
+                (stage / filename).replace(target)
+                promoted.append(filename)
+        except OSError:
+            for filename in promoted:
+                (directory / filename).unlink(missing_ok=True)
+            for filename in saved:
+                (backup / filename).replace(directory / filename)
+            raise
+    print(f"Saved {len(snapshots)} validated raw snapshots and source_manifest.json")
 
-    weekly_stats_df = download_weekly_player_stats()
-    save_weekly_player_stats(weekly_stats_df)
 
-    pfr_pass_df = download_pfr_pass()
-    save_pfr_pass(pfr_pass_df)
-
-    snap_counts_df = download_snap_counts()
-    save_snap_counts(snap_counts_df)
-
-    injuries_df = download_injuries()
-    save_injuries(injuries_df)
-
-    player_ids_df = download_player_ids()
-    save_player_ids(player_ids_df)
-
-    print(f"Completed. Rows: {len(df):,}")
+def run() -> None:
+    snapshots = _collect_snapshots()
+    _write_snapshots(snapshots, RAW_DATA_DIR)

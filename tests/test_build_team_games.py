@@ -46,3 +46,14 @@ def test_add_game_results_assigns_win_and_point_diff():
     assert result.loc[0, "point_diff"] == 10
     assert result.loc[1, "win"] == 0
     assert result.loc[1, "point_diff"] == -4
+
+
+def test_unplayed_game_is_not_labeled_a_loss():
+    data = pd.DataFrame({"points_for": [21.0, float("nan"), 21.0, 14.0],
+                         "points_against": [14.0, float("nan"), float("nan"), 14.0]})
+    result = add_game_results(data)
+    assert result.loc[0, "win"] == 1
+    assert pd.isna(result.loc[1, "win"])
+    assert pd.isna(result.loc[2, "win"])
+    assert pd.isna(result.loc[2, "point_diff"])
+    assert result.loc[3, "win"] == 0  # Preserve current tie convention.

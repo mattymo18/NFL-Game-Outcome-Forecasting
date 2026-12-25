@@ -46,9 +46,8 @@ def test_schedule_uses_official_https_preserves_schema_and_season_filter(monkeyp
 def test_schedule_accepts_range_and_unavailable_season(monkeypatch):
     fake_response(monkeypatch)
     assert len(schedule_source.load_schedules(range(2025, 2027))) == 3
-    missing = schedule_source.load_schedules([2028])
-    assert missing.empty
-    assert "game_id" in missing.columns
+    with pytest.raises(ValueError, match="missing requested seasons"):
+        schedule_source.load_schedules([2028])
 
 
 @pytest.mark.parametrize("years", [[], [1998], "2026"])
