@@ -1,6 +1,7 @@
-PYTHON := .venv/bin/python3
-PIP := .venv/bin/pip
-VENV := .venv
+VENV ?= .venv
+PYTHON_BOOTSTRAP ?= python3.12
+PYTHON := $(VENV)/bin/python3
+PIP := $(PYTHON) -m pip
 REQ := requirements.txt
 
 .PHONY: all install venv requirements run predict weekly_report backtest tests assess clean help \
@@ -12,7 +13,7 @@ help:
 	@echo "Usage: make <target>"
 	@echo "Targets:"
 	@echo "  install        Create the virtualenv and install dependencies"
-	@echo "  venv           Create a Python virtual environment in .venv"
+	@echo "  venv           Create or verify a Python 3.12 virtual environment"
 	@echo "  requirements   Freeze current venv packages to requirements.txt"
 	@echo "  run            Run the full pipeline: download, build, features, train"
 	@echo "  predict        Run weekly predictions (use season and week variables)"
@@ -38,8 +39,16 @@ help:
 	@echo "  clean          Remove Python cache files"
 
 venv:
-	python3 -m venv $(VENV)
-	$(PIP) install --upgrade pip
+	@if [ ! -e "$(VENV)" ]; then \
+	  "$(PYTHON_BOOTSTRAP)" -c 'import sys; sys.exit(sys.version_info[:2] != (3, 12))' || { \
+	    echo "Python 3.12 is required. Install it or set PYTHON_BOOTSTRAP=/path/to/python3.12."; exit 1; }; \
+	  "$(PYTHON_BOOTSTRAP)" -m venv "$(VENV)" || exit 1; \
+	fi
+	@if [ ! -x "$(PYTHON)" ] || ! "$(PYTHON)" -c 'import sys; sys.exit(sys.version_info[:2] != (3, 12))'; then \
+	  echo "Existing $(VENV) is not a working Python 3.12 environment."; \
+	  echo "Keep it intact: use make install VENV=.venv312 or archive it before creating a new one."; \
+	  exit 1; \
+	fi
 
 install: venv
 	$(PIP) install -r $(REQ)
