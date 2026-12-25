@@ -417,23 +417,28 @@ def add_qb_availability_features(
     df["qb_starter_stability"] = df["qb_starter_stability"].fillna(0.0)
     df = df.drop(columns=["starter_pfr_id", "starter_snap_pct"])
 
-    lookup, replacement_level, below_replacement_default = qb_replacement_baseline(
-        qbr_weekly, player_ids
-    )
-    df = df.merge(
-        lookup.rename(columns={"pfr_id": "qb_prior_starter_id"}),
-        on="qb_prior_starter_id",
-        how="left",
-    )
-    df["qb_replacement_score"] = df["career_qbr_avg"] - replacement_level
-    df["qb_replacement_score"] = df["qb_replacement_score"].fillna(below_replacement_default)
+    # QBR history is point-in-time by canonical season/week; the current
+    # week and all later games must not affect any pregame feature.
+    df["qb_replacement_score"] = float("nan")
+    for (season, week), rows in df.groupby(["season", "week"], sort=False):
+        history = qbr_weekly.loc[
+            (qbr_weekly["season"] < season)
+            | ((qbr_weekly["season"] == season) & (qbr_weekly["week_num"] < week))
+        ]
+        if history.empty:
+            continue
+        lookup, replacement_level, below_replacement_default = qb_replacement_baseline(
+            history, player_ids
+        )
+        score = rows["qb_prior_starter_id"].map(
+            lookup.set_index("pfr_id")["career_qbr_avg"]
+        ) - replacement_level
+        score = score.fillna(below_replacement_default)
+        forced_change = rows["qb_injury_severity"] >= 3
+        score.loc[forced_change] = score.loc[forced_change].clip(upper=below_replacement_default)
+        df.loc[rows.index, "qb_replacement_score"] = score
 
-    forced_change = df["qb_injury_severity"] >= 3
-    df.loc[forced_change, "qb_replacement_score"] = df.loc[
-        forced_change, "qb_replacement_score"
-    ].clip(upper=below_replacement_default)
-
-    df = df.drop(columns=["qb_prior_starter_id", "career_qbr_avg"])
+    df = df.drop(columns=["qb_prior_starter_id"])
     return df
 
 
@@ -469,6 +474,7 @@ def add_team_rolling_features(team_games: pd.DataFrame) -> pd.DataFrame:
                 df.groupby("team")[column]
                 .rolling(window, min_periods=1)
                 .mean()
+                .groupby(level=0)
                 .shift(1)
                 .reset_index(level=0, drop=True)
             )
@@ -591,8 +597,10 @@ def impute_prev_season_baselines(team_games: pd.DataFrame) -> pd.DataFrame:
         else:
             prev_df = df[df["season"] < s]
 
+        # No earlier season: leave the cold-start values missing rather than
+        # using future observations. Training excludes incomplete warm-up rows.
         if prev_df.empty:
-            prev_df = df
+            continue
 
         cols_present = [c for c in numeric_cols if c in prev_df.columns]
         if not cols_present:

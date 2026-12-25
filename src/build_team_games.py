@@ -55,10 +55,8 @@ def create_away_rows(df: pd.DataFrame) -> pd.DataFrame:
 
 def add_game_results(df: pd.DataFrame) -> pd.DataFrame:
 
-    df["win"] = (
-        df["points_for"] >
-        df["points_against"]
-    ).astype(int)
+    completed = df["points_for"].notna() & df["points_against"].notna()
+    df["win"] = (df["points_for"] > df["points_against"]).astype(float).where(completed)
 
     df["point_diff"] = (
         df["points_for"]
